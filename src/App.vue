@@ -37,6 +37,7 @@ import { fetchHamboxLastHeard } from './services/hamboxClient'
 import { localizeBmQth } from './services/localizedAddress'
 import { fetchAppUpdate } from './services/appUpdate'
 import { resolveStationLocation } from './services/stationLocation'
+import { localDirectory, monitorIds, resolveDmrCandidate } from './services/dmrDirectory'
 import { isTauri } from '@tauri-apps/api/core'
 import { check as checkNativeUpdate } from '@tauri-apps/plugin-updater'
 import { relaunch } from '@tauri-apps/plugin-process'
@@ -1241,8 +1242,24 @@ const recordStatusText = computed(() => {
   return ''
 })
 
+const dmrDirectory = shallowRef({ status: 'loading', count: 0, matches: {} })
+const dmrClient = localDirectory(result => {
+  dmrDirectory.value = result.matches ? result : { ...dmrDirectory.value, status: result.status }
+  if (dmrIds.value) syncControlTxFromTopCandidate()
+})
+const dmrIds = computed(() => monitorIds([...fmoCandidates.value, ...stagedFmoCandidates.value]).join(','))
+const withDmrCallsign = row => resolveDmrCandidate(row, dmrDirectory.value.matches, profileByCallsign.value)
+const dmrStatus = computed(() => ({
+  loading: i18nText('正在加载', 'Loading'),
+  checking: i18nText('正在检查更新', 'Checking for updates'),
+  current: i18nText('已更新', 'Up to date'),
+  cached: i18nText('更新失败，使用本地缓存', 'Using cached data after update failure'),
+  memory: i18nText('缓存写入失败，仅本次可用', 'Cache write failed, session only'),
+  unavailable: i18nText('暂不可用', 'Unavailable')
+})[dmrDirectory.value.status])
+
 const rankedFmoCandidates = computed(() =>
-  [...fmoCandidates.value].sort((a, b) => {
+  fmoCandidates.value.map(withDmrCallsign).sort((a, b) => {
     if (a.isSpeaking !== b.isSpeaking) return a.isSpeaking ? -1 : 1
     return new Date(b.time).getTime() - new Date(a.time).getTime()
   })
@@ -1255,7 +1272,7 @@ const visibleRankedFmoCandidates = computed(() =>
   rankedFmoCandidates.value.filter((candidate) => !isControlCandidate(candidate))
 )
 
-const featuredFmoCandidates = computed(() => stagedFmoCandidates.value)
+const featuredFmoCandidates = computed(() => stagedFmoCandidates.value.map(withDmrCallsign))
 const promotedFmoCandidates = computed(() => visibleRankedFmoCandidates.value.slice(0, 6))
 const recentFmoCandidates = computed(() => visibleRankedFmoCandidates.value.slice(0, 20))
 const currentMonitorSource = computed(
@@ -1858,12 +1875,14 @@ const candidateForStaging = (candidate) => {
 
 const stageFmoCandidate = (candidate) => {
   if (!candidate?.callsign) return
-  const stagedCandidate = candidateForStaging(candidate)
+  const original = fmoCandidates.value.find(row => row.id === candidate.id)
+  const stagedCandidate = candidateForStaging(original || candidate)
+  const resolvedCallsign = withDmrCallsign(stagedCandidate).callsign
   const stagedWithoutCurrent = stagedFmoCandidates.value.filter(
-    (item) => item.id !== stagedCandidate.id && item.callsign !== stagedCandidate.callsign
+    (item) => item.id !== stagedCandidate.id && withDmrCallsign(item).callsign !== resolvedCallsign
   )
   stagedFmoCandidates.value = [...stagedWithoutCurrent, stagedCandidate].slice(-4)
-  showNotice(i18nText(`已加入备选区 ${stagedCandidate.callsign}`, `Queued ${stagedCandidate.callsign}`))
+  showNotice(i18nText(`已加入备选区 ${resolvedCallsign}`, `Queued ${resolvedCallsign}`))
 }
 
 const removeStagedFmoCandidate = (candidate) => {
@@ -3461,7 +3480,7 @@ const submitRecord = () => {
   }
   const existingSessionCount = getSessionRecordCountForCallsign(callsign, editingId.value)
   if (!editingId.value && existingSessionCount) {
-    stagedFmoCandidates.value = stagedFmoCandidates.value.filter((candidate) => !isSameCoreCallsign(candidate.callsign, callsign))
+    stagedFmoCandidates.value = stagedFmoCandidates.value.filter((candidate) => !isSameCoreCallsign(withDmrCallsign(candidate).callsign, callsign))
     showNotice(i18nText(`${callsign} 本次已记录，不再重复录入`, `${callsign} is already logged in this activity.`))
     return
   }
@@ -4390,6 +4409,9 @@ watch(
 )
 
 onMounted(async () => {
+  if (isBootingLocalWebViewShell()) {
+    watch(dmrIds, ids => dmrClient.lookup(ids ? ids.split(',') : []), { immediate: true })
+  }
   if (window.location.hostname === '127.0.0.1' || window.location.protocol === 'file:') checkAppUpdate()
   loadPublicSession()
   loadActivityConfig()
@@ -4419,6 +4441,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  dmrClient.stop()
   window.clearInterval(fmoRefreshTimer.value)
   window.clearInterval(publicSessionTimer.value)
   window.clearInterval(profileSyncTimer.value)
@@ -4668,7 +4691,7 @@ onUnmounted(() => {
             @keydown.enter.prevent="commitStagedFmoCandidate(candidate)"
             @keydown.space.prevent="commitStagedFmoCandidate(candidate)"
           >
-            <strong>{{ candidate.displayCallsign || candidate.callsign }}</strong>
+            <strong>{{ candidate.displayCallsign || candidate.callsign }}</strong><small v-if="candidate.dmrId"> · ID {{ candidate.dmrId }}</small>
             <span>{{ candidate.qth || candidate.grid || '-' }}<small v-if="candidate.locationSource === 'APRS 最近位置'"> · APRS 最近位置</small></span>
             <small v-if="getSessionRecordCountForCallsign(candidate.callsign)">{{ i18nText('本次已记录', 'Logged now') }}</small>
             <em class="inline-featured-tooltip">{{ i18nText('双击卡片录入', 'Double-click card to enter') }}</em>
@@ -5246,7 +5269,7 @@ onUnmounted(() => {
                   :class="{ live: candidate.isSpeaking, promoted: promotedFmoCandidates.some((item) => item.id === candidate.id) }"
                   @click="stageFmoCandidate(candidate)"
                 >
-                  <td><strong class="callsign">{{ candidate.displayCallsign || candidate.callsign }}</strong></td>
+                  <td><strong class="callsign">{{ candidate.displayCallsign || candidate.callsign }}</strong><small v-if="candidate.dmrId"> · ID {{ candidate.dmrId }}</small></td>
                   <td>{{ formatFullDateTime(candidate.time) }}</td>
                   <td>{{ candidate.qth || candidate.grid || '-' }}<small v-if="candidate.locationSource === 'APRS 最近位置'"> · APRS 最近位置</small></td>
                   <td>{{ candidate.device || '-' }}</td>
@@ -5465,6 +5488,7 @@ onUnmounted(() => {
         <p>
           {{ t('aboutText2') }}
         </p>
+        <p v-if="isBootingLocalWebViewShell()">RadioID · DMR ID · {{ dmrDirectory.count.toLocaleString() }} · {{ dmrStatus }}</p>
         <label class="telemetry-toggle">
           <input v-model="clientTelemetryEnabled" type="checkbox" @change="toggleClientTelemetry" />
           <span>{{ t('anonymousTelemetry') }}</span>

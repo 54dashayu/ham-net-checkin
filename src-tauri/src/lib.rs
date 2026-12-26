@@ -1,3 +1,4 @@
+mod dmr;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -10,6 +11,7 @@ const LOCAL_HOST: &str = "127.0.0.1:37175";
 
 pub fn run() {
   start_local_webview_server();
+  thread::spawn(dmr::start);
 
   tauri::Builder::default()
     .plugin(tauri_plugin_updater::Builder::new().build())
@@ -43,6 +45,17 @@ fn handle_client(mut stream: TcpStream) {
   let mut parts = request_line.split_whitespace();
   let method = parts.next().unwrap_or_default();
   let raw_path = parts.next().unwrap_or("/");
+
+  if raw_path == "/api/dmr-local" {
+    let same_origin = request.lines().any(|line| line.split_once(':').is_some_and(|(name, value)|
+      name.eq_ignore_ascii_case("Origin") && value.trim() == "http://127.0.0.1:37175"));
+    if method == "POST" && same_origin && body.len() <= 1024 {
+      send_response(&mut stream, 200, "application/json", dmr::lookup(body).to_string().into_bytes());
+    } else {
+      send_response(&mut stream, 400, "text/plain", Vec::new());
+    }
+    return;
+  }
 
   if method == "OPTIONS" {
     send_response(&mut stream, 204, "text/plain; charset=utf-8", Vec::new());

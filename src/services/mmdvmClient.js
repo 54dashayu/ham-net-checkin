@@ -82,14 +82,16 @@ function parseLastHeardRows(doc) {
     const headerRow = rows.find((row) => row.querySelectorAll('th').length >= 2)
     if (!headerRow) continue
     const headers = [...headerRow.querySelectorAll('th')].map((cell) => normalizeHeader(textOf(cell)))
-    const hasCallsign = headers.some((header) => /呼号|call\s*sign|callsign|call/i.test(header))
+    const callColumns = [/呼号/, /call\s*sign/i, /^call$/i]
+    const idColumns = [/^(?:dmr|radio|source|src|用户|来源)[ _-]*id$/i]
+    const hasCallsign = headers.some(header => [...callColumns, ...idColumns].some(pattern => pattern.test(header)))
     if (!hasCallsign) continue
 
     for (const row of rows.slice(rows.indexOf(headerRow) + 1)) {
       if (!row.cells.length) continue
-      const callsign = canonicalizeMonitoredCallsign(
-        valueAt(row, headers, [/呼号/, /call\s*sign/i, /callsign/i, /^call$/i]).split(/\s+/)[0]
-      )
+      const source = valueAt(row, headers, callColumns)
+      const callsign = canonicalizeMonitoredCallsign(source.replace(/^(?:DMR\s*)?ID[:：#\s]+/i, '').split(/\s+/)[0])
+        || canonicalizeMonitoredCallsign(valueAt(row, headers, idColumns))
       if (!callsign) continue
 
       const time = valueAt(row, headers, [/时间/, /time/i, /date/i])

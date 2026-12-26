@@ -1497,12 +1497,14 @@ name = "ham-checkin-webview"
 version = "1.4.3"
 dependencies = [
  "base64 0.22.1",
+ "dirs",
  "rfd",
  "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-process",
  "tauri-plugin-updater",
+ "tempfile",
  "ureq",
 ]
 
