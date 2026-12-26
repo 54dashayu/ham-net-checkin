@@ -38,7 +38,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force -Path release\windows-win64 | Out-Null
           $version = node -p "require('./package.json').version"
-          $displayVersion = "1.04.03"
+          $displayVersion = "1.04.04"
           $nsis = Get-ChildItem -Path src-tauri\target\release\bundle\nsis -Filter *.exe -File | Select-Object -First 1
           if (-not $nsis) {
             throw "Win64 NSIS installer was not generated."
@@ -53,6 +53,39 @@ jobs:
             ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } |
             Set-Content "release\windows-win64\SHA256SUMS-Win64-$displayVersion.txt"
           Get-ChildItem release\windows-win64
+
+      - name: Verify clean installation and updater overlay on Windows
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ''
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $old = "$env:RUNNER_TEMP/baseline.exe"
+          Invoke-WebRequest 'https://fmo.bh1jss.net/downloads/ham-checkin/HAM-Checkin-1.04.03-Win64-Setup.exe' -OutFile $old
+          if ((Get-FileHash $old).Hash -ne 'c877300d998673188f49fbbf8c7313dfa228d92089290a0b5eaa9e847747bf65') { throw 'Unexpected baseline' }
+          $setup = (Get-ChildItem release/windows-win64/*.exe).FullName
+          $dest = "$env:RUNNER_TEMP/ham-test"
+          foreach ($file in @($old, $setup)) {
+            $flags = if ($file -eq $old) { "/S /D=$dest" } else { "/S /UPDATE /D=$dest" }
+            $p = Start-Process $file -ArgumentList $flags -PassThru -Wait
+            if ($p.ExitCode -ne 0) { throw "Install failed $($p.ExitCode)" }
+            $app = Get-ChildItem $dest -Filter *.exe | Where-Object Name -NotMatch 'uninstall' | Select-Object -First 1
+            $version = if ($file -eq $old) { '1.4.3' } else { '1.4.4' }
+            if (!$app -or !$app.VersionInfo.ProductVersion.StartsWith($version)) { throw 'Installed version mismatch' }
+            $process = Start-Process $app.FullName -PassThru
+            try {
+              Start-Sleep 6
+              if ($process.HasExited) { throw 'Early exit' }
+              $page = Invoke-WebRequest 'http://127.0.0.1:37175/'
+              if ($page.Content -notmatch 'assets/index-') { throw 'Frontend missing' }
+              if ($file -eq $setup) {
+                $dmr = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:37175/api/dmr-local' -Headers @{Origin='http://127.0.0.1:37175'} -ContentType 'application/json' -Body '[]'
+                if (!$dmr.status) { throw 'DMR endpoint missing' }
+                Write-Host "Directory status $($dmr.status)"
+              }
+              Write-Host "Windows launch verified $version"
+            } finally { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
+          }
 
       - name: Upload Win64 artifacts
         uses: actions/upload-artifact@v4

@@ -109,18 +109,26 @@ const sharedProfileApiBase = import.meta.env.VITE_SHARED_PROFILE_API_BASE || get
 const sharedProfileApiPath = (path) =>
   isPublicWebVersion.value ? serverApiPath(path) : `${sharedProfileApiBase}${path}`
 const authorQrCodeUrl = `${serverBasePath}/author-wechat-qrcode.jpg`
-const appVersion = 'V1.04.03'
+const appVersion = 'V1.04.04'
 const availableUpdate = shallowRef(null)
 const updateStatus = ref('')
 const updateConfirmOpen = ref(false)
 const updateInstalling = ref(false)
-const checkAppUpdate = async (manual = false) => {
+let updateRetryTimer
+let checkingUpdate = false
+const checkAppUpdate = async (manual = false, retry = !manual) => {
+  if (checkingUpdate || updateInstalling.value) return
+  checkingUpdate = true
+  clearTimeout(updateRetryTimer)
   try {
     updateStatus.value = manual ? '正在检查更新…' : ''
     availableUpdate.value = isTauri() ? await checkNativeUpdate() : await fetchAppUpdate(__APP_VERSION__)
     updateStatus.value = availableUpdate.value ? '' : (manual ? '当前已是最新版本' : '')
   } catch {
     updateStatus.value = manual ? '暂时无法检查更新，请稍后重试' : ''
+    if (retry) updateRetryTimer = setTimeout(() => checkAppUpdate(false, false), 30000)
+  } finally {
+    checkingUpdate = false
   }
 }
 const installAppUpdate = async () => {
@@ -428,15 +436,15 @@ const browserBridgeDownloadUrl = 'https://fmo.bh1jss.net/downloads/ham-checkin/H
 const desktopDownloadLinks = computed(() => [
   {
     label: t('desktopDownloadWin64'),
-    href: 'https://fmo.bh1jss.net/downloads/ham-checkin/HAM-Checkin-1.04.03-Win64-Setup.exe'
+    href: 'https://fmo.bh1jss.net/downloads/ham-checkin/HAM-Checkin-1.04.04-Win64-Setup.exe'
   },
   {
     label: t('desktopDownloadMacOS'),
-    href: 'https://fmo.bh1jss.net/downloads/ham-checkin/HAM-Checkin-1.04.03-macOS.dmg'
+    href: 'https://fmo.bh1jss.net/downloads/ham-checkin/HAM-Checkin-1.04.04-macOS.dmg'
   },
   {
     label: t('desktopDownloadChecksum'),
-    href: 'https://fmo.bh1jss.net/downloads/ham-checkin/SHA256SUMS-HAM-Checkin-1.04.03.txt'
+    href: 'https://fmo.bh1jss.net/downloads/ham-checkin/SHA256SUMS-HAM-Checkin-1.04.04.txt'
   }
 ])
 const sourceFieldLabel = (source) =>
@@ -4412,7 +4420,7 @@ onMounted(async () => {
   if (isBootingLocalWebViewShell()) {
     watch(dmrIds, ids => dmrClient.lookup(ids ? ids.split(',') : []), { immediate: true })
   }
-  if (window.location.hostname === '127.0.0.1' || window.location.protocol === 'file:') checkAppUpdate()
+  if (isTauri() || isBootingLocalWebViewShell() || window.location.protocol === 'file:') checkAppUpdate()
   loadPublicSession()
   loadActivityConfig()
   loadRecords()
@@ -4441,6 +4449,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  clearTimeout(updateRetryTimer)
   dmrClient.stop()
   window.clearInterval(fmoRefreshTimer.value)
   window.clearInterval(publicSessionTimer.value)
