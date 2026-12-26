@@ -28,3 +28,10 @@ test('rejects monitor labels that do not contain a callsign', () => {
   assert.equal(canonicalizeMonitoredCallsign('P.'), '')
 })
 
+test('preserves numeric DMR identities including device markers', () => {
+  for (const value of ['4601234', 4601234, '４６０１２３４', 'P.4601234', 'M.4601234', '4601234.R']) {
+    assert.equal(canonicalizeMonitoredCallsign(value), '4601234')
+  }
+  assert.equal(canonicalizeMonitoredCallsign('DMR ID unavailable'), '')
+})
+

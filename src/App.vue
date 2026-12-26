@@ -2598,7 +2598,7 @@ const normalizeMmdvmTimeslot = (value) => {
 
 const normalizeHamboxQso = (item, index, targetName = '') => {
   const callsign = canonicalizeMonitoredCallsign(item.from || item.srcCall || '')
-  if (!callsign || /^\d+$/.test(callsign)) return null
+  if (!callsign) return null
   const profile = profileByCallsign.value.get(callsign)
   const rawQth = [item.country, item.state, item.city].filter(Boolean).join(' ')
   const qth = localizeBmQth(rawQth, callsign) || profile?.qth || ''
@@ -2681,7 +2681,8 @@ const normalizeBmQso = (item, index, targetName = '') => {
         item.callsign ||
         ''
     ) ||
-    extractCallsignFromText(item.SourceName || item.sourceName || item.Name || item.name || '')
+    extractCallsignFromText(item.SourceName || item.sourceName || item.Name || item.name || '') ||
+    canonicalizeMonitoredCallsign(item.SourceID || item.sourceId || '')
   if (!callsign) return null
   const profile = profileByCallsign.value.get(callsign)
   const start = Number(item.Start || item.start || 0)
@@ -2691,7 +2692,7 @@ const normalizeBmQso = (item, index, targetName = '') => {
     id: `bm-${sessionId}`,
     callsign,
     bmSessionId: sessionId,
-    sourceId: item.SourceID || '',
+    sourceId: item.SourceID || item.sourceId || '',
     time: formatTimestamp(start || Date.now()),
     durationSeconds: stop && start ? Math.max(0, stop - start) : 0,
     liveStartedAt: 0,

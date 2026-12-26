@@ -20,6 +20,10 @@ export function canonicalizeMonitoredCallsign(value) {
   const text = toHalfWidth(value).trim().toUpperCase()
   if (!text) return ''
 
+  // A listener may report a DMR ID before a callsign is available.
+  const identity = text.replace(/^(?:AI-|[MP]\.)/, '').replace(/\.R$/, '')
+  if (/^\d+$/.test(identity)) return identity
+
   const chineseMatches = findMatches(text, CHINESE_CALLSIGN_PATTERN)
   if (chineseMatches.length) return chineseMatches[0]
 

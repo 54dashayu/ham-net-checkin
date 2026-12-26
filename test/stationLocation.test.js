@@ -6,6 +6,8 @@ test('device identity lookup preserves SSID and excludes AI', () => {
   assert.equal(aprsCallsign('P.BH1JSS-7'), 'BH1JSS-7')
   assert.equal(aprsCallsign('BG9JFQ.R'), 'BG9JFQ')
   assert.equal(aprsCallsign('AI-BH1JSS'), '')
+  assert.equal(aprsCallsign('123456'), '')
+  assert.equal(aprsCallsign('P.4601234'), '')
   assert.equal(coordinatesGrid({lat:NaN,lon:116}), '')
   assert.equal(options.isGrid(coordinatesGrid({lat:90,lon:180})), true)
 })

@@ -5,6 +5,7 @@ export function aprsCallsign(raw) {
   const text = String(raw || '').trim().toUpperCase()
   if (text.startsWith('AI-')) return ''
   const call = text.replace(/^[MP]\./, '').replace(/\.R$/, '')
+  if (/^\d+$/.test(call)) return ''
   return /^[A-Z0-9]{3,6}(?:-[A-Z0-9]{1,2})?$/.test(call) ? call : ''
 }
 
