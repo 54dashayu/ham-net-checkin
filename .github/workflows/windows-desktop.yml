@@ -54,22 +54,37 @@ jobs:
             Set-Content "release\windows-win64\SHA256SUMS-Win64-$displayVersion.txt"
           Get-ChildItem release\windows-win64
 
+      - name: Upload Win64 artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ham-checkin-win64
+          path: release/windows-win64/*
+
+      - name: Fetch previous signed build for installation test
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 43062577071
+          name: ham-checkin-win64
+          path: baseline
+
       - name: Verify clean installation and updater overlay on Windows
         shell: pwsh
         env:
           TAURI_SIGNING_PRIVATE_KEY: ''
         run: |
           $ErrorActionPreference = 'Stop'
-          $old = "$env:RUNNER_TEMP/baseline.exe"
-          Invoke-WebRequest 'https://fmo.bh1jss.net/downloads/ham-checkin/HAM-Checkin-1.04.03-Win64-Setup.exe' -OutFile $old
+          $old = (Get-ChildItem baseline/*.exe).FullName
           if ((Get-FileHash $old).Hash -ne 'c877300d998673188f49fbbf8c7313dfa228d92089290a0b5eaa9e847747bf65') { throw 'Unexpected baseline' }
           $setup = (Get-ChildItem release/windows-win64/*.exe).FullName
-          $dest = "$env:RUNNER_TEMP/ham-test"
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9228 --remote-debugging-address=127.0.0.1'
           foreach ($file in @($old, $setup)) {
-            $flags = if ($file -eq $old) { "/S /D=$dest" } else { "/S /UPDATE /D=$dest" }
+            $flags = if ($file -eq $old) { "/S" } else { "/S /UPDATE" }
             $p = Start-Process $file -ArgumentList $flags -PassThru -Wait
             if ($p.ExitCode -ne 0) { throw "Install failed $($p.ExitCode)" }
-            $app = Get-ChildItem $dest -Filter *.exe | Where-Object Name -NotMatch 'uninstall' | Select-Object -First 1
+            $app = Get-ChildItem -Path $env:LOCALAPPDATA,$env:ProgramFiles,${env:ProgramFiles(x86)} -Filter ham-checkin-webview.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (!$app) { throw 'No installed ham-checkin-webview.exe' }
+            Write-Host $app.FullName $app.VersionInfo.ProductVersion
             $version = if ($file -eq $old) { '1.4.3' } else { '1.4.4' }
             if (!$app -or !$app.VersionInfo.ProductVersion.StartsWith($version)) { throw 'Installed version mismatch' }
             $process = Start-Process $app.FullName -PassThru
@@ -83,12 +98,8 @@ jobs:
                 if (!$dmr.status) { throw 'DMR endpoint missing' }
                 Write-Host "Directory status $($dmr.status)"
               }
+              node scripts/verify-windows-storage.mjs $version
+              if ($LASTEXITCODE -ne 0) { throw 'WebView2 storage test failed' }
               Write-Host "Windows launch verified $version"
             } finally { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
           }
-
-      - name: Upload Win64 artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: ham-checkin-win64
-          path: release/windows-win64/*
