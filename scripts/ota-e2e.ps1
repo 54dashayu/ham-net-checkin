@@ -37,8 +37,8 @@ for ($i=0; $i -lt 90; $i++) {
   if ($next) { break }
   Start-Sleep 1
 }
-if (!$next -or !$next.FileVersionInfo.ProductVersion.StartsWith('1.4.4')) { throw 'Missing automatic restart or wrong version' }
-Write-Host "Auto-restarted $($proc.Id) -> $($next.Id) $($next.FileVersionInfo.ProductVersion)"
+if (!$next -or !(Get-Item $next.Path).VersionInfo.ProductVersion.StartsWith('1.4.4')) { throw 'Missing automatic restart or wrong version' }
+Write-Host "Auto-restarted $($proc.Id) -> $($next.Id) $((Get-Item $next.Path).VersionInfo.ProductVersion)"
 $proc=$next
 Start-Sleep 8
 $proc.Refresh()
