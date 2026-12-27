@@ -3,6 +3,10 @@ name: Build Windows Desktop
 on:
   workflow_dispatch:
     inputs:
+      ota_e2e:
+        description: Test the live 1.4.3 to 1.4.4 update on a disposable runner
+        type: boolean
+        default: false
       retest_v10404:
         description: Re-test the exact V1.04.04 artifact from run 51954050097
         type: boolean
@@ -12,7 +16,32 @@ on:
       - 'desktop-v*'
 
 jobs:
+  ota-e2e:
+    if: inputs.ota_e2e == true
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 43062577071
+          name: ham-checkin-win64
+          path: baseline
+      - run: npm install --ignore-scripts --no-save --prefix scripts playwright-core@1.56.1
+      - run: ./scripts/ota-e2e.ps1
+        shell: pwsh
+
   build-win64:
+    if: inputs.ota_e2e != true
     env:
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
