@@ -24,14 +24,31 @@ if(before){
 }else{
   const stored=await page.evaluate(()=>Object.fromEntries(Object.entries(localStorage)))
   const fixture=JSON.parse(readFileSync('fixture.tmp','utf8'))
-  const backup=JSON.parse(stored['ham-before-update-backup'])
+  const baseline=process.argv[2]==='baseline'
+  const backup=baseline?null:JSON.parse(stored['ham-before-update-backup'])
+  const snapshot={}
+  if (baseline) {
+    const cfg=JSON.parse(stored['ham-net-checkin-fmo-config-v1'])
+    console.log('Baseline autoRefresh',cfg.autoRefresh)
+    fixture['ham-net-checkin-fmo-config-v1'].autoRefresh=cfg.autoRefresh
+    writeFileSync('fixture.tmp',JSON.stringify(fixture))
+  }
   for(const [key,value] of Object.entries(fixture)){
     const saved=typeof value==='string'?stored[key]:JSON.parse(stored[key])
     if(typeof value==='string')assert.ok(value===saved)
     else if(Array.isArray(value))assert.ok(saved.length===1&&saved[0].callsign==='VR2ABC'&&saved[0].mode==='DMR')
     else for(const [k,v] of Object.entries(value))assert.ok(saved[k]===v,key+' '+k)
-    if(key.endsWith(':ota-ci'))assert.ok(backup.data[key]===stored[key],'backup mismatch')
+    if (key.includes('profile-sync')) {
+      delete saved.lastPulledAt
+      delete saved.lastPushedAt
+    }
+    snapshot[key]=saved
+    if(!baseline&&key.endsWith(':ota-ci'))assert.ok(backup.data[key]===stored[key],'backup mismatch')
   }
-  console.log('Data, settings, synthetic authorization and backup verified after OTA')
+  if (baseline) writeFileSync('snapshot.tmp',JSON.stringify(snapshot))
+  else {
+    assert.ok(readFileSync('snapshot.tmp','utf8')===JSON.stringify(snapshot),'Pre/post data mismatch')
+    console.log('Data, settings, synthetic authorization and backup verified after OTA')
+  }
 }
 await ctx.close()

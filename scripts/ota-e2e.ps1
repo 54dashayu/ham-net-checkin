@@ -28,6 +28,15 @@ function Invoke-HamControl($name) {
 $proc = Start-Process $app.FullName -PassThru
 Start-Sleep 7
 $proc.Refresh()
+$null=Find-HamControl 'VR2ABC'
+$null=$proc.CloseMainWindow()
+if (!$proc.WaitForExit(15000)) { throw 'Baseline still running' }
+Start-Sleep 3
+node scripts/ota-e2e.mjs baseline
+if ($LASTEXITCODE) { throw 'Baseline snapshot failed' }
+$proc = Start-Process $app.FullName -PassThru
+Start-Sleep 7
+$proc.Refresh()
 Invoke-HamControl '下载并安装'
 Invoke-HamControl '确认下载并安装'
 Write-Host 'Started native OTA'
