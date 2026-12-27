@@ -37,6 +37,7 @@ import { fetchHamboxLastHeard } from './services/hamboxClient'
 import { localizeBmQth } from './services/localizedAddress'
 import { fetchAppUpdate } from './services/appUpdate'
 import { resolveStationLocation } from './services/stationLocation'
+import { initialAutoRefresh } from './services/monitorSettings'
 import { localDirectory, monitorIds, resolveDmrCandidate } from './services/dmrDirectory'
 import { isTauri } from '@tauri-apps/api/core'
 import { check as checkNativeUpdate } from '@tauri-apps/plugin-updater'
@@ -1796,7 +1797,7 @@ const loadFmoConfig = () => {
       networkTarget: saved.networkTarget || '',
       protocol: saved.protocol || getProtocolFromAddress(saved.host, 'ws'),
       fromCallsign: saved.fromCallsign || '',
-      autoRefresh: !!saved.autoRefresh
+      autoRefresh: initialAutoRefresh(savedSource, saved.autoRefresh)
     })
     previousMonitorSource.value = savedSource
   } catch {
@@ -4366,10 +4367,6 @@ watch(
       })
     }
     if (source === 'ysf' || source === 'dstar') ensureNetworkEndpointSelection()
-    if ((source === 'mmdvm' || source === 'hambox' || source === 'bm' || source === 'ysf' || source === 'dstar') && !fmoConfig.autoRefresh) {
-      fmoConfig.autoRefresh = true
-      return
-    }
     window.clearInterval(fmoRefreshTimer.value)
     closeFmoClient()
     restartMonitor({ immediate: Boolean(previousSource && source !== previousSource) })
