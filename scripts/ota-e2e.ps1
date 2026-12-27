@@ -6,31 +6,46 @@ $p = Start-Process $old -ArgumentList '/S' -PassThru -Wait
 if ($p.ExitCode) { throw 'Installation failed' }
 $app = Get-ChildItem $env:LOCALAPPDATA -Filter ham-checkin-webview.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
 if (!$app.VersionInfo.ProductVersion.StartsWith('1.4.3')) { throw 'Wrong installed version' }
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9228'
-$startInfo = [System.Diagnostics.ProcessStartInfo]::new($app.FullName)
-$startInfo.UseShellExecute = $false
-$startInfo.Environment['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = '--remote-debugging-port=9228'
-$proc = [System.Diagnostics.Process]::Start($startInfo)
-Start-Sleep 8
-Get-Process ham-checkin-webview,msedgewebview2 -ErrorAction SilentlyContinue | Select-Object Name,Id,MainWindowTitle
-try {
-  Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | ForEach-Object {
-    Write-Host "WebView args" ([regex]::Matches($_.CommandLine,'--remote-debugging-[^ ]+|--user-data-dir="[^"]+"|--webview-exe-name=[^ ]+').Value -join ' ')
-  }
-  Get-NetTCPConnection -State Listen | Where-Object LocalPort -eq 9228 | Select-Object LocalAddress,LocalPort
-  node scripts/ota-e2e.mjs before
-  if ($LASTEXITCODE) { throw 'Baseline UI test failed' }
-  if (!$proc.WaitForExit(180000)) { throw 'Updater did not exit' }
-  for ($i=0; $i -lt 90; $i++) {
-    $next = Get-Process ham-checkin-webview -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $proc.Id -and $_.Path -eq $app.FullName }
-    if ($next) { break }
+node scripts/ota-e2e.mjs before
+if ($LASTEXITCODE) { throw 'Seed failed' }
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+function Find-HamControl($name) {
+  $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$name)
+  for ($i=0; $i -lt 30; $i++) {
+    $window = [System.Windows.Automation.AutomationElement]::FromHandle($script:proc.MainWindowHandle)
+    $item = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
+    if ($item) { return $item }
     Start-Sleep 1
   }
-  if (!$next -or !$next.FileVersionInfo.ProductVersion.StartsWith('1.4.4')) { throw 'Missing automatic restart or wrong version' }
-  Write-Host "Auto-restarted $($proc.Id) -> $($next.Id) $($next.FileVersionInfo.ProductVersion)"
-  Start-Sleep 8
-  node scripts/ota-e2e.mjs after
-  if ($LASTEXITCODE) { throw 'New version UI test failed' }
-} finally {
-  Get-Process ham-checkin-webview,msedgewebview2 -ErrorAction SilentlyContinue | Select-Object Name,Id,MainWindowTitle
+  $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Select-Object -First 50 | Write-Host
+  throw "Missing control $name"
 }
+function Invoke-HamControl($name) {
+  $item = Find-HamControl $name
+  $item.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  Write-Host "Activated $name"
+}
+$proc = Start-Process $app.FullName -PassThru
+Start-Sleep 7
+$proc.Refresh()
+Invoke-HamControl '下载并安装'
+Invoke-HamControl '确认下载并安装'
+Write-Host 'Started native OTA'
+if (!$proc.WaitForExit(180000)) { throw 'Updater did not exit' }
+for ($i=0; $i -lt 90; $i++) {
+  $next = Get-Process ham-checkin-webview -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $proc.Id -and $_.Path -eq $app.FullName }
+  if ($next) { break }
+  Start-Sleep 1
+}
+if (!$next -or !$next.FileVersionInfo.ProductVersion.StartsWith('1.4.4')) { throw 'Missing automatic restart or wrong version' }
+Write-Host "Auto-restarted $($proc.Id) -> $($next.Id) $($next.FileVersionInfo.ProductVersion)"
+$proc=$next
+Start-Sleep 8
+$proc.Refresh()
+$null=Find-HamControl 'VR2ABC'
+Write-Host 'Record visible after OTA'
+$null=$proc.CloseMainWindow()
+if (!$proc.WaitForExit(15000)) { throw 'App still running' }
+Start-Sleep 3
+node scripts/ota-e2e.mjs after
+if ($LASTEXITCODE) { throw 'Storage verification failed' }
