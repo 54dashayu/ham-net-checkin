@@ -4,11 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       ota_e2e:
-        description: Test the live 1.4.3 to 1.4.4 update on a disposable runner
-        type: boolean
-        default: false
-      retest_v10404:
-        description: Re-test the exact V1.04.04 artifact from run 51954050097
+        description: Test the live 1.4.4 to 1.4.5 update on a disposable runner
         type: boolean
         default: false
   push:
@@ -33,7 +29,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 43062577071
+          run-id: 51954050097
           name: ham-checkin-win64
           path: baseline
       - run: npm install --ignore-scripts --no-save --prefix scripts playwright-core@1.56.1
@@ -42,9 +38,6 @@ jobs:
 
   build-win64:
     if: inputs.ota_e2e != true
-    env:
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
     name: Build Win64 package
     runs-on: windows-latest
     steps:
@@ -58,25 +51,24 @@ jobs:
           cache: npm
 
       - name: Setup Rust
-        if: inputs.retest_v10404 != true
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install dependencies
-        if: inputs.retest_v10404 != true
         run: npm ci
 
       - name: Build Win64 package
-        if: inputs.retest_v10404 != true
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
         run: npm run webview:build -- --bundles nsis
 
       - name: Stage Win64 artifacts
-        if: inputs.retest_v10404 != true
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force -Path release\windows-win64 | Out-Null
           $version = node -p "require('./package.json').version"
-          $displayVersion = "1.04.04"
+          $displayVersion = "1.04.05"
           $nsis = Get-ChildItem -Path src-tauri\target\release\bundle\nsis -Filter *.exe -File | Select-Object -First 1
           if (-not $nsis) {
             throw "Win64 NSIS installer was not generated."
@@ -93,75 +85,19 @@ jobs:
           Get-ChildItem release\windows-win64
 
       - name: Upload Win64 artifacts
-        if: inputs.retest_v10404 != true
         uses: actions/upload-artifact@v4
         with:
           name: ham-checkin-win64
           path: release/windows-win64/*
 
-      - name: Restore V1.04.04 package for isolated re-test
-        if: inputs.retest_v10404 == true
+      - name: Fetch baseline for upgrade testing
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
           run-id: 51954050097
           name: ham-checkin-win64
-          path: release/windows-win64
-
-      - name: Fetch previous signed build for installation test
-        uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 43062577071
-          name: ham-checkin-win64
           path: baseline
-
-      - name: Verify clean installation and updater overlay on Windows
+      - run: npm install --ignore-scripts --no-save --prefix scripts playwright-core@1.56.1
+      - name: Verify updater overlay and refresh preference
         shell: pwsh
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ''
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $old = (Get-ChildItem baseline/*.exe).FullName
-          if ((Get-FileHash $old).Hash -ne 'c877300d998673188f49fbbf8c7313dfa228d92089290a0b5eaa9e847747bf65') { throw 'Unexpected baseline' }
-          $setup = (Get-ChildItem release/windows-win64/*.exe).FullName
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9228 --remote-debugging-address=127.0.0.1'
-          $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:LOCALAPPDATA 'net.bh1jss.ham-checkin.webview\EBWebView'
-          $probe = Join-Path $env:WEBVIEW2_USER_DATA_FOLDER 'Default\Local Storage\ota-fixtures.json'
-          $fixtures = '{"records":[{"callsign":"VR2ABC"}],"config":{"mode":"DMR"},"authorization":"synthetic"}'
-          foreach ($file in @($old, $setup)) {
-            $flags = if ($file -eq $old) { "/S" } else { "/S /UPDATE" }
-            $p = Start-Process $file -ArgumentList $flags -PassThru -Wait
-            if ($p.ExitCode -ne 0) { throw "Install failed $($p.ExitCode)" }
-            $app = Get-ChildItem -Path $env:LOCALAPPDATA,$env:ProgramFiles,${env:ProgramFiles(x86)} -Filter ham-checkin-webview.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-            if (!$app) { throw 'No installed ham-checkin-webview.exe' }
-            Write-Host $app.FullName $app.VersionInfo.ProductVersion
-            $version = if ($file -eq $old) { '1.4.3' } else { '1.4.4' }
-            if (!$app -or !$app.VersionInfo.ProductVersion.StartsWith($version)) { throw 'Installed version mismatch' }
-            if ($file -eq $setup -and (Get-Content $probe -Raw).Trim() -ne $fixtures) { throw 'User data removed by installer' }
-            $process = Start-Process $app.FullName -PassThru
-            try {
-              Start-Sleep 6
-              if ($process.HasExited) { throw 'Early exit' }
-              $page = Invoke-WebRequest 'http://127.0.0.1:37175/'
-              if ($page.Content -notmatch 'assets/index-') { throw 'Frontend missing' }
-              if ($file -eq $setup) {
-                $dmr = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:37175/api/dmr-local' -Headers @{Origin='http://127.0.0.1:37175'} -ContentType 'application/json' -Body '[]'
-                if (!$dmr.status) { throw 'DMR endpoint missing' }
-                Write-Host "Directory status $($dmr.status)"
-              }
-              if ($file -eq $old) {
-                New-Item -ItemType Directory -Force (Split-Path $probe) | Out-Null
-                Set-Content $probe $fixtures
-                $cdp = Get-NetTCPConnection -LocalPort 9228 -State Listen -ErrorAction SilentlyContinue
-              }
-              if ($cdp) {
-                node scripts/verify-windows-storage.mjs $version
-                if ($LASTEXITCODE -ne 0) { throw 'WebView2 storage test failed' }
-              } else {
-                Write-Warning 'WebView2 debug port unavailable. Verifying on-disk fixture only.'
-                if ((Get-Content $probe -Raw).Trim() -ne $fixtures) { throw 'User data changed on launch' }
-              }
-              Write-Host "Windows launch verified $version"
-            } finally { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
-          }
+        run: ./scripts/ota-e2e.ps1 -Overlay

@@ -21,11 +21,16 @@ if(before){
   }
   await page.evaluate(data=>{for(const [k,v] of Object.entries(data))localStorage.setItem(k,typeof v==='string'?v:JSON.stringify(v))},fixture)
   writeFileSync('fixture.tmp',JSON.stringify(fixture))
+}else if(process.argv[2]==='refresh'){
+  const cfg=await page.evaluate(()=>JSON.parse(localStorage.getItem('ham-net-checkin-fmo-config-v1')))
+  assert.equal(cfg.source,'mmdvm')
+  assert.equal(cfg.autoRefresh,false)
+  console.log('Auto-refresh disabled after native restart')
 }else{
   const stored=await page.evaluate(()=>Object.fromEntries(Object.entries(localStorage)))
   const fixture=JSON.parse(readFileSync('fixture.tmp','utf8'))
   const baseline=process.argv[2]==='baseline'
-  const backup=baseline?null:JSON.parse(stored['ham-before-update-backup'])
+  const backup=baseline||process.env.HAM_OVERLAY_TEST?null:JSON.parse(stored['ham-before-update-backup'])
   const snapshot={}
   if (baseline) {
     const cfg=JSON.parse(stored['ham-net-checkin-fmo-config-v1'])
@@ -43,12 +48,12 @@ if(before){
       delete saved.lastPushedAt
     }
     snapshot[key]=saved
-    if(!baseline&&key.endsWith(':ota-ci'))assert.ok(backup.data[key]===stored[key],'backup mismatch')
+    if(backup&&key.endsWith(':ota-ci'))assert.ok(backup.data[key]===stored[key],'backup mismatch')
   }
   if (baseline) writeFileSync('snapshot.tmp',JSON.stringify(snapshot))
   else {
     assert.ok(readFileSync('snapshot.tmp','utf8')===JSON.stringify(snapshot),'Pre/post data mismatch')
-    console.log('Data, settings, synthetic authorization and backup verified after OTA')
+    console.log(backup?'Data, settings, synthetic authorization and backup verified after OTA':'Overlay preserved data, settings, synthetic authorization')
   }
 }
 await ctx.close()
