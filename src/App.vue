@@ -38,7 +38,7 @@ import { localizeBmQth } from './services/localizedAddress'
 import { fetchAppUpdate } from './services/appUpdate'
 import { resolveStationLocation } from './services/stationLocation'
 import { initialAutoRefresh } from './services/monitorSettings'
-import { localDirectory, monitorIds, resolveDmrCandidate } from './services/dmrDirectory'
+import { localDirectory, webDirectory, monitorIds, resolveDmrCandidate } from './services/dmrDirectory'
 import { isTauri } from '@tauri-apps/api/core'
 import { check as checkNativeUpdate } from '@tauri-apps/plugin-updater'
 import { relaunch } from '@tauri-apps/plugin-process'
@@ -1252,13 +1252,14 @@ const recordStatusText = computed(() => {
 })
 
 const dmrDirectory = shallowRef({ status: 'loading', count: 0, matches: {} })
-const dmrClient = localDirectory(result => {
+const dmrClient = (serverBasePath ? webDirectory : localDirectory)(result => {
   dmrDirectory.value = result.matches ? result : { ...dmrDirectory.value, status: result.status }
   if (dmrIds.value) syncControlTxFromTopCandidate()
 })
 const dmrIds = computed(() => monitorIds([...fmoCandidates.value, ...stagedFmoCandidates.value]).join(','))
 const withDmrCallsign = row => resolveDmrCandidate(row, dmrDirectory.value.matches, profileByCallsign.value)
 const dmrStatus = computed(() => ({
+  ready: i18nText('浏览器已缓存', 'Cached in browser'),
   loading: i18nText('正在加载', 'Loading'),
   checking: i18nText('正在检查更新', 'Checking for updates'),
   current: i18nText('已更新', 'Up to date'),
@@ -4414,7 +4415,7 @@ watch(
 )
 
 onMounted(async () => {
-  if (isBootingLocalWebViewShell()) {
+  if (isBootingLocalWebViewShell() || isPublicWebVersion.value) {
     watch(dmrIds, ids => dmrClient.lookup(ids ? ids.split(',') : []), { immediate: true })
   }
   if (isTauri() || isBootingLocalWebViewShell() || window.location.protocol === 'file:') checkAppUpdate()
@@ -5494,7 +5495,7 @@ onUnmounted(() => {
         <p>
           {{ t('aboutText2') }}
         </p>
-        <p v-if="isBootingLocalWebViewShell()">RadioID · DMR ID · {{ dmrDirectory.count.toLocaleString() }} · {{ dmrStatus }}</p>
+        <p v-if="isBootingLocalWebViewShell() || isPublicWebVersion">RadioID · DMR ID · {{ dmrDirectory.count.toLocaleString() }} · {{ dmrStatus }}</p>
         <label class="telemetry-toggle">
           <input v-model="clientTelemetryEnabled" type="checkbox" @change="toggleClientTelemetry" />
           <span>{{ t('anonymousTelemetry') }}</span>
